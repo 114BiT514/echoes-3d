@@ -11,7 +11,7 @@ extern _GetModuleHandleA@4,_RegisterClassA@4,_CreateWindowExA@48,_GetDC@4,_Relea
 extern _ShowWindow@8,_UpdateWindow@4,_LoadIconA@8,_LoadCursorA@8
 extern _DefWindowProcA@16,_PostQuitMessage@4,_PeekMessageA@20,_TranslateMessage@4,_DispatchMessageA@4
 extern _ValidateRect@8,_DestroyWindow@4,_GetAsyncKeyState@4
-extern _GetSystemMetrics@4,_ClipCursor@4,_ShowCursor@4,_GetFocus@0
+extern _GetSystemMetrics@4,_ClipCursor@4,_ShowCursor@4,_GetFocus@0,_SetCursorPos@8
 extern _QueryPerformanceCounter@4,_QueryPerformanceFrequency@4,_StretchDIBits@52
 extern _SetStretchBltMode@8,_PatBlt@24,_BitBlt@36
 extern _CreateCompatibleDC@4,_CreateCompatibleBitmap@12,_SelectObject@8,_DeleteObject@4,_DeleteDC@4
@@ -452,6 +452,22 @@ _WinMain@16:
     mov eax, [_mouse_accum_dx]
     mov [_g_mouse_dx], eax
     mov dword [_mouse_accum_dx], 0
+
+    ; 光标归中（支持 360° 连续旋转）：捕获状态下每帧拉回屏幕中心。
+    ; 不归中时光标撞屏幕边缘后 WM_MOUSEMOVE 停止，视角最多转半屏即卡死。
+    ; dx 按位置差累计：last_x 同步为中心后，SetCursorPos 的合成
+    ; WM_MOUSEMOVE 贡献增量为 0，用户位移照常累计，不会重复计数。
+    cmp dword [_capture_on], 0
+    je  .no_recenter
+    mov eax, [scr_w]
+    shr eax, 1
+    mov [_mouse_last_x], eax          ; last_x ← 中心（窗口全屏，客户区=屏幕坐标）
+    mov ecx, [scr_h]
+    shr ecx, 1
+    push ecx                          ; Y = scr_h/2
+    push eax                          ; X = scr_w/2
+    call _SetCursorPos@8
+.no_recenter:
 
     ; dt = (now - last) / freq，钳位 [0.001, 0.05]（§1）
     push _qpc_now
