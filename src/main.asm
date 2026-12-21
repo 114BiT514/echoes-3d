@@ -254,6 +254,14 @@ _WinMain@16:
     mov eax, [_qpc_freq]              ; 频率低 32 位（实测 ≤10MHz，int32 足够）
     mov [_qpc_freq32], eax
 
+    ; FPU 控制字：舍入模式改为截断（RC=11b）—— 各模块 FISTP 从此语义为"取地板"，
+    ; DDA 格子坐标、碰撞格坐标、纹理坐标均依赖此约定（平台层统一设置，§3 规则 5）
+    fnstcw [fpu_cw]
+    mov eax, [fpu_cw]
+    or  eax, 0x0C00
+    mov [fpu_cw2], eax
+    fldcw [fpu_cw2]
+
     ; 初始化链（§6 顺序）
     call _texture_init
     call _audio_init
@@ -487,6 +495,8 @@ _f2_prev:       resd 1
 _f3_prev:       resd 1
 _qpc_freq:      resq 1
 _qpc_freq32:    resd 1                   ; 频率低 32 位（FIDIV m32 用）
+fpu_cw:         resd 1                   ; FPU 控制字暂存（截断模式）
+fpu_cw2:        resd 1
 _qpc_last:      resq 1
 _qpc_now:       resq 1
 _qpc_dt64:      resq 1
