@@ -13,7 +13,7 @@
   * 禁止写跨平台条件编译或 64 位指令（`RAX`/`R8` 等）
 * **分辨率与像素格式**：
   * 逻辑帧缓冲：`320 × 240`，每像素 `DWORD`（`0x00RRGGBB`，B 在低字节，符合 Win32 `BI_RGB` 32bpp）
-  * 窗口显示尺寸：`960 × 720`（通过 `StretchDIBits` 放大 3 倍显示，使用 top-down DIB 即 `biHeight = -240`）
+  * 窗口显示：无边框全屏（`WS_POPUP`，尺寸 = 桌面分辨率）；320×240 帧缓冲按 4:3 等比 letterbox 居中，经 `StretchDIBits` 缩放显示（top-down DIB 即 `biHeight = -240`）
   * 目标帧率：`60 FPS`（使用 `QueryPerformanceCounter` 计算 `dt`，并将 `dt` 钳位在 `0.001 ~ 0.05` 秒之间）
 
 ## 2. 目录结构与三人分工
@@ -184,7 +184,7 @@ SIZEOF_GameState    equ 32
 ### `src/main.asm`（主程序与平台层）
 
 * 入口 `_WinMain@16`（或 MinGW 下 `_main`），负责：
-  1. 注册窗口类、创建 `960×720` 不可缩放窗口。
+  1. 注册窗口类、创建无边框全屏窗口（`WS_POPUP`，尺寸取 `GetSystemMetrics` 桌面分辨率）。游戏进行中用 `ClipCursor` 锁定光标于屏幕并隐藏光标，失焦（`WM_KILLFOCUS`）立即释放。
   2. 初始化调用顺序：`_texture_init` -> `_audio_init` -> `_game_init`。
   3. 每帧循环：处理消息队列 -> 采样 `_g_input_mask` 与 `_g_mouse_dx` -> 计算 `_g_state + GS_dt` -> 调用 `_game_update` -> 若在 `MODE_PLAYING` 则依次调用 `_raycast_render`、`_sprite_render`、`_simd_post_process`、`_hud_render`，否则调用 `_hud_render_overlay` -> `StretchDIBits` 上屏。
   4. 监听 `F1`/`F2`/`F3` 边沿翻转 `_g_debug_flags`。

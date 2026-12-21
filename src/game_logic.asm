@@ -11,7 +11,7 @@
 GL_SPEED_WALK    dd 3.0                 ; 行走速度（格/秒）
 GL_SPEED_RUN     dd 5.0                 ; 冲刺速度
 GL_PLAYER_RAD    dd 0.2                 ; 玩家碰撞半径
-GL_ROT_MOUSE     dd 0.003               ; 鼠标灵敏度（弧度/计数）
+GL_ROT_MOUSE     dd 0.0015              ; 鼠标灵敏度（弧度/计数；0.003 偏快，减半）
 GL_ROT_KEY       dd 2.5                 ; 方向键转速（弧度/秒）
 GL_ECHO_SPEED    dd 6.0                 ; 声波扩张速率（§5：每秒 6.0 格）
 GL_ECHO_DECAY    dd 0.7                 ; 声波强度衰减（/秒）
