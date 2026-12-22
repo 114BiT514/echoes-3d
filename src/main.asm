@@ -502,6 +502,24 @@ _WinMain@16:
 .dt_lo_ok:
     fstp dword [_g_state+GS_dt]
 
+    ; FPS 统计（§5：GS_fps = 最近 1 秒平均帧数）
+    inc dword [_fps_frames]
+    fld dword [_fps_acc]
+    fadd dword [_g_state+GS_dt]
+    fstp dword [_fps_acc]
+    fld dword [_fps_acc]
+    fld1
+    fcomip st1                         ; CF=1 ⇔ 1 < acc
+    fstp st0                           ; 弹掉残留的 acc
+    jc  .fps_tick                      ; acc ≥ 1s → 结算
+    jmp .fps_done
+.fps_tick:
+    mov eax, [_fps_frames]
+    mov [_g_state+GS_fps], eax
+    mov dword [_fps_acc], 0
+    mov dword [_fps_frames], 0
+.fps_done:
+
     ; 游戏状态机（§6）
     call _game_update
 
@@ -679,4 +697,6 @@ fpu_cw2:        resd 1
 _qpc_last:      resq 1
 _qpc_now:       resq 1
 _qpc_dt64:      resq 1
+_fps_frames:    resd 1                    ; FPS 统计（GS_fps，§5）
+_fps_acc:       resd 1
 _msg:           resb 28                   ; MSG（x86 尺寸）

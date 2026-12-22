@@ -229,7 +229,7 @@ SIZEOF_GameState    equ 32
   * 以 `(tile_x, tile_y)` 为起点在 `_g_map` 上执行 **BFS**，更新 `_g_bfs_dist[0..255]`。
   * 将距离声源 10 步以内的 `ENT_ENEMY` 切换为 `AI_CHASE` 或 `AI_INVESTIGATE`。
 * `void ai_update(void)`
-  * 驱动所有 `ENT_ENEMY`：在 `AI_CHASE`/`AI_INVESTIGATE` 状态下沿 `_g_bfs_dist` 梯度最小的相邻格子中心平滑移动；接近玩家小于 `0.45` 格且无敌计时归零时扣血（`Player_hp--`）并播放受伤音效，`Player_hp <= 0` 时置 `MODE_LOSE`。
+  * 驱动所有 `ENT_ENEMY`：在 `AI_CHASE`/`AI_INVESTIGATE` 状态下沿 `_g_bfs_dist` 梯度最小的相邻格子中心平滑移动；到达声源格（dist=0）后进入滞留期并继续逼近目标点（CHASE 朝玩家实时位置、INVESTIGATE 朝声源格中心，滞留上限 2.5s/1.5s），超时或场失效（所在格 dist=255）转回 `AI_PATROL`（确定性方向轮换，速度 ×0.55）；接近玩家小于 `0.45` 格且无敌计时归零时扣血（`Player_hp--`，无敌 1.0s）并播放受伤音效，`Player_hp <= 0` 时置 `MODE_LOSE`。
 
 ### `src/simd_fx.asm`（SSE2 性能亮点与对比模块）
 
