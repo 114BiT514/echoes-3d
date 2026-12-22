@@ -211,13 +211,13 @@ _game_update:
     jmp .no_echo
 .do_echo:
     fstp st0
-    mov eax, [_g_player + Player_y]
-    push eax
-    mov eax, [_g_player + Player_x]
-    push eax
     mov eax, [GL_ECHO_I_FULL]
-    push eax                        ; 主动拍手强度 1.0
-    call _game_emit_echo
+    push eax                        ; 第 3 参 intensity（cdecl 从右向左压栈）
+    mov eax, [_g_player + Player_y]
+    push eax                        ; 第 2 参 y
+    mov eax, [_g_player + Player_x]
+    push eax                        ; 第 1 参 x（原顺序压反：强度被当成 x，
+    call _game_emit_echo            ;  玩家 y 被当成强度 → 拍手强度=坐标值）
     add esp, 12
     mov eax, [GL_ECHO_CD]
     mov [_g_player + Player_echo_cd], eax
@@ -485,10 +485,10 @@ _game_update:
     test eax, eax
     js  .eu_next
     jz  .eu_next
-    fld dword [esi + Echo_radius]
-    fadd dword [GL_ECHO_SPEED]
-    fmul dword [_g_state + GS_dt]
-    fstp dword [esi + Echo_radius]
+    fld dword [GL_ECHO_SPEED]
+    fmul dword [_g_state + GS_dt]     ; 半径增量 = 6.0 格/秒 × dt（§5）
+    fadd dword [esi + Echo_radius]    ; radius += 6.0*dt（原误为 (radius+6)*dt，
+    fstp dword [esi + Echo_radius]    ;  递推不动点使波前永不扩张，全屏泛白）
     fld dword [esi + Echo_intensity]
     fsub dword [_gl_decay_dt]
     fldz
