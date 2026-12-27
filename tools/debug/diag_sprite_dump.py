@@ -12,13 +12,15 @@ OFF_ENT = 382820
 OFF_STATE = 383204
 P_QPC = 383400 - OFF_PLAYER
 P_FREQ = 383380 - OFF_PLAYER
-P_DBG = 383460 - OFF_PLAYER
-BLOCK = 684
+BLOCK = 624
 
-SP = dict(det=0x6a918, inv=0x6a91c, trx=0x6a928, try_=0x6a92c, sxc=0x6a934,
-          hf=0x6a938, x0=0x6a944, x1=0x6a948, top=0x6a94c, bot=0x6a950,
-          h=0x6a954, count=0x6a904, ystep=0x6a980, tyfp=0x6a984, xc=0x6a988)
-SP_LO, SP_HI = 0x6a8b4, 0x6a98c
+# sprite 模块内部变量地址：用 nm 从 exe 实时解析（.bss 布局随模块增减而变，勿硬编码）
+_nm = subprocess.check_output(["nm", EXE]).decode(errors="ignore")
+_sym = {l.split()[2]: int(l.split()[0], 16) - 0x400000 for l in _nm.splitlines() if len(l.split()) == 3}
+SP = {k: _sym["_sp_" + n] for k, n in dict(
+    det="det", inv="inv", trx="trx", try_="try", sxc="sxc", hf="hf", x0="x0", x1="x1",
+    top="top", bot="bot", h="h", count="count", ystep="ystep", tyfp="tyfp", xc="xc").items()}
+SP_LO, SP_HI = _sym["_sp_idx"], _sym["_sp_xc"] + 4
 
 k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 psapi = ctypes.WinDLL("psapi", use_last_error=True)
@@ -66,12 +68,19 @@ def wr(rva, b):
     got = ctypes.c_size_t()
     k32.WriteProcessMemory(h, ctypes.c_void_p(base + rva), b, len(b), ctypes.byref(got))
 
-bss = rd(bss_va, bss_size)
 sig = bytes([1]*16 + [1] + [0]*14 + [1] +
             [1,0,1,1,1,0,1,1,1,0,1,1,1,0,1,1] +
             [1,0,1,0,0,0,0,0,1,0,0,0,2,0,1,1] +
             [1,0,1,0,1,1,1,0,1,0,1,0,1,0,1,1])
-idx = bss.find(sig)
+idx = -1
+for _ in range(50):                    # 等 game_init 完成后地图签名才出现（启动竞态）
+    bss = rd(bss_va, bss_size)
+    idx = bss.find(sig)
+    if idx >= 0:
+        break
+    time.sleep(0.1)
+if idx < 0:
+    print("map signature NOT found"); proc.kill(); raise SystemExit(1)
 fb = bss_va + idx - OFF_MAP
 print("pid=%d base=0x%X fb=0x%X" % (proc.pid, base, fb))
 
@@ -82,7 +91,8 @@ def key(vk, hold=0.05):
 
 time.sleep(0.8)
 if struct.unpack("<i", rd(fb + OFF_STATE, 4))[0] != 1:
-    key(0x0D); time.sleep(0.5)
+    wr(fb + OFF_STATE, struct.pack("<i", 1))   # 标题画面 → PLAYING（等价于按 Enter）
+    time.sleep(0.5)
 
 # ---- 场景铺设（与 X 一致）----
 wr(fb + OFF_PLAYER, struct.pack("<6f2if", 1.5, 1.5, 1.0, 0.0, 0.0, 0.66, 3, 0, 0.0))
@@ -142,10 +152,9 @@ def dump_one(b, n):
         return struct.unpack_from("<I", sp, SP[k] - SP_LO)[0]
     pl = struct.unpack("<6f2if", b[:36])
     ex, ey, et, es = struct.unpack_from("<2f2i", b, 36)
-    dbgm = struct.unpack_from("<i", b, P_DBG)[0]
     det = pl[4] * pl[3] - pl[2] * pl[5]
-    print("SLOW#%d dbgm=%d | player=(%.3f,%.3f)[%08X %08X] dir=(%g %g)[%08X %08X] plane=(%g %g)[%08X %08X] det=%.4f" %
-          (n, dbgm, pl[0], pl[1],
+    print("SLOW#%d | player=(%.3f,%.3f)[%08X %08X] dir=(%g %g)[%08X %08X] plane=(%g %g)[%08X %08X] det=%.4f" %
+          (n, pl[0], pl[1],
            struct.unpack_from("<I", b, 0)[0], struct.unpack_from("<I", b, 4)[0],
            pl[2], pl[3], struct.unpack_from("<I", b, 8)[0], struct.unpack_from("<I", b, 12)[0],
            pl[4], pl[5], struct.unpack_from("<I", b, 16)[0], struct.unpack_from("<I", b, 20)[0], det))

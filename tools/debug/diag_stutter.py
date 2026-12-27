@@ -1,18 +1,18 @@
 # -*- coding: utf-8 -*-
 # 帧耗时 + 怪物运动双重探针：定位"怪物靠近卡顿"
 #   帧耗时：轮询 _qpc_last（每帧帧首写入）→ QPC 差 = 精确帧耗时
-#   阶段归因：_dbg_ms 里程碑驻留时间（9=消息泵/输入 4=game_update 5→6=sprite 8→20=PatBlt
-#             20→21=StretchDIBits 21→22=BitBlt）
 #   运动平滑：高频采样 ent0 位置 → 相邻时间桶速度分布（判断"走走停停"式抖动）
 # 场景用 argv 选择：A=基线 B=近怪 C=贴身伤害 W=行走 P=拍手 X=真实战斗  默认全部
+# 进入 PLAYING 用直接写 GS_mode（不用模拟按键：会话锁屏/熄屏时注入按键对游戏不可见）；
+# W/P/X 场景仍用模拟按键（行走/拍手/鼠标），需要交互式会话
 # 注意：游戏是全屏捕获输入，测试期间请勿操作键鼠
 import ctypes, struct, sys, time, subprocess
 from ctypes import wintypes
 
 EXE = r"C:\Users\33588\Desktop\echoes-3d\build\echoes3d.exe"
 OFF_MAP = 382272
-OFF_PLAYER = 382784          # 组合块起点：player(36)+entities(384)+state(32)+...+_dbg_ms
-BLOCK = 684                  # 382784 .. 383468
+OFF_PLAYER = 382784          # 组合块起点：player(36)+entities(384)+state(32)+...+_qpc_last
+BLOCK = 624                  # 382784 .. 383408
 OFF_STATE = 383204
 OFF_ENT = 382820
 SCEN = [a for a in sys.argv[1:] if a in "ABEWPCX"] or list("ABEWPCX")
@@ -69,14 +69,19 @@ def wr(rva, b):
     if not ok:
         raise OSError("write failed err=%d" % ctypes.get_last_error())
 
-bss = rd(bss_va, bss_size)
 sig = bytes([1]*16 + [1] + [0]*14 + [1] +
             [1,0,1,1,1,0,1,1,1,0,1,1,1,0,1,1] +
             [1,0,1,0,0,0,0,0,1,0,0,0,2,0,1,1] +
             [1,0,1,0,1,1,1,0,1,0,1,0,1,0,1,1])
-idx = bss.find(sig)
+idx = -1
+for _ in range(50):                      # 等 game_init 完成后地图签名才出现（启动竞态）
+    bss = rd(bss_va, bss_size)
+    idx = bss.find(sig)
+    if idx >= 0:
+        break
+    time.sleep(0.1)
 if idx < 0:
-    print("map signature NOT found"); sys.exit(1)
+    print("map signature NOT found"); proc.kill(); sys.exit(1)
 fb = bss_va + idx - OFF_MAP
 scr_w, scr_h = struct.unpack_from("<2i", rd(fb + 383312, 8))
 print("pid=%d base=0x%X fb_rva=0x%X scr=%dx%d" % (proc.pid, base, fb, scr_w, scr_h))
@@ -102,23 +107,23 @@ def reset(hp=3):
     wr(fb + OFF_STATE + 28, struct.pack("<f", 0.0))
 
 def ensure_playing():
+    # 标题/结算画面下直接写 GS_mode=MODE_PLAYING（标题画面等价于按 Enter；
+    # 结算画面下则需先按 Enter 重开——本脚本只在起始处调用）
     if rdst()[0] != 1:
-        key(0x0D); time.sleep(0.5)
+        wr(fb + OFF_STATE, struct.pack("<i", 1))
+        time.sleep(0.3)
 
-# ---- 组合块采样器：帧耗时 + 里程碑 + 实体运动一次读出 ----
+# ---- 组合块采样器：帧耗时 + 实体运动一次读出 ----
 P_QPC = 383400 - OFF_PLAYER          # _qpc_last 在组合块内偏移
 P_FREQ = 383380 - OFF_PLAYER         # _qpc_freq
-P_DBG = 383460 - OFF_PLAYER          # _dbg_ms
 P_E0 = 36                            # ent0（player 36B 之后）
 P_ST = OFF_STATE - OFF_PLAYER        # 420
 
 def sample(seconds, tag, motion=False, hp_guard=False):
-    freq = struct.unpack("<q", rd(fb + OFF_FREQ if False else fb + P_FREQ + OFF_PLAYER, 8))[0]
+    freq = struct.unpack("<q", rd(fb + P_FREQ + OFF_PLAYER, 8))[0]
     frames = []
-    dbg_ev = []
     trace = []                         # (t, ent0x, ent0y, state, hp)
     last_qpc = None
-    last_dbg = -1
     t_end = time.perf_counter() + seconds
     blk = fb + OFF_PLAYER
     t0 = time.perf_counter()
@@ -128,14 +133,10 @@ def sample(seconds, tag, motion=False, hp_guard=False):
             break
         b = rd(blk, BLOCK)
         q = struct.unpack_from("<q", b, P_QPC)[0]
-        d = struct.unpack_from("<i", b, P_DBG)[0]
         if last_qpc is not None and q != last_qpc:
             frames.append(((q - last_qpc) * 1000.0 / freq, now))
         if q != last_qpc:
             last_qpc = q
-        if d != last_dbg:
-            dbg_ev.append((now, d))
-            last_dbg = d
         if motion:
             ex, ey = struct.unpack_from("<2f", b, P_E0)
             st = struct.unpack_from("<i", b, P_E0 + 12)[0]
@@ -144,10 +145,6 @@ def sample(seconds, tag, motion=False, hp_guard=False):
             hp = struct.unpack_from("<i", b, 24)[0]
             if hp < 3:
                 wr(fb + OFF_PLAYER + 24, struct.pack("<i", 3))
-    dwell = {}
-    for (ta, da), (tb, _db) in zip(dbg_ev, dbg_ev[1:]):
-        dwell[da] = dwell.get(da, 0.0) + (tb - ta)
-    tot = sum(dwell.values())
     fr = sorted(f for f, _t in frames)
     n = len(fr)
     def pct(p):
@@ -155,8 +152,6 @@ def sample(seconds, tag, motion=False, hp_guard=False):
     print("[%s] 帧=%d (~%.0f FPS)  p50=%.2f p90=%.2f p99=%.2f max=%.1f ms  >16.7ms: %d  >50ms: %d" %
           (tag, n, n / seconds, pct(0.5), pct(0.9), pct(0.99),
            fr[-1] if n else 0, sum(1 for f in fr if f > 16.7), sum(1 for f in fr if f > 50)))
-    order = sorted(((v, k) for k, v in dwell.items() if k >= 0), reverse=True)
-    print("  里程碑驻留: " + "  ".join("ms%d=%.0f%%" % (d, 100.0 * v / tot) for v, d in order[:8]))
     if motion and len(trace) > 10:
         # 40ms 时间桶速度
         bins = {}
@@ -182,9 +177,9 @@ def sample(seconds, tag, motion=False, hp_guard=False):
               (states, moving[0] if moving else 0, moving[len(moving)//2] if moving else 0,
                moving[int(len(moving)*0.9)-1] if moving else 0, frozen, len(speeds)))
 
-mode, *_ = rdst()
-if mode != 1:
-    key(0x0D); time.sleep(0.5)
+if rdst()[0] != 1:
+    wr(fb + OFF_STATE, struct.pack("<i", 1))   # 标题画面 → PLAYING（等价于按 Enter）
+    time.sleep(0.5)
 print("mode=%d  场景=%s" % (rdst()[0], "".join(SCEN)))
 
 if "A" in SCEN:

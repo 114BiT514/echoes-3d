@@ -36,6 +36,9 @@ echoes-3d/
     ├── game_logic.asm        # [成员C] 主状态机、WASD/鼠标移动与墙面滑动碰撞、声波队列、信标与撤离门逻辑
     ├── ai.asm                # [成员C] 16×16 网格 BFS 最短路径寻路、怪物听觉巡逻/追击状态机
     └── hud.asm               # [成员C] 右上角小地图、声波雷达圈、5×7 位图字库、准星、标题/结束界面
+└── tools/                    # 不参与游戏构建的验证/基准工具
+    ├── bench/fx_bench.asm    # simd_fx 微基准：链接同一份 build\simd_fx.obj，含逐字节等价自检（构建命令见文件头）
+    └── debug/                # Python 进程内诊断/回归脚本（附加运行中的游戏读写内存；符号地址用 nm 实时解析）
 ```
 
 ## 3. IA32 ABI 与汇编编码规范（Agent 必读）
@@ -234,9 +237,15 @@ SIZEOF_GameState    equ 32
 ### `src/simd_fx.asm`（SSE2 性能亮点与对比模块）
 
 * `void simd_post_process(void)`
-  * 读取 `_g_debug_flags & DBG_USE_SSE2`：
-    * 置位时调用 `_simd_fx_sse2`：使用 `movdqu`、`punpcklbw`/`pmullw`/`psrlw`/`packuswb` 一次处理 4 个像素，做暗角（Vignette）压暗与轻微扫描线质感，或叠加全屏微弱青色呼吸辉光。
-    * 清零时调用 `_simd_fx_scalar`：等价的纯标量逐像素循环，供实验报告实测 FPS 对比。
+  * 首次调用时用 x87 一次性生成查表系数 `fx[x]`（320 B）/`fy[y]`（240 B）；此后每帧先计算一次帧内常量 `glow`，再读取 `_g_debug_flags & DBG_USE_SSE2` 分发：
+    * 置位时调用 `_simd_fx_sse2`：使用 `movdqu`、`punpcklbw`/`punpckhbw`、`pmullw`、`psrlw`、`packuswb`、`paddusb` 一次处理 4 个像素（16 字节），像素主循环为纯整数运算、不触碰 FPU。
+    * 清零时调用 `_simd_fx_scalar`：等价的纯标量逐像素循环（朴素通道拆分，参考实现），供实验报告实测 FPS 对比。
+  * **两条路径输出逐位一致**，每像素公式（四个字节通道 B/G/R/A 同样处理）：
+    * `out = ((c × mul) >> 8) + glow`，加法按字节饱和。
+    * `mul(x,y) = fx[x]·fy[y] >> 8`：可分离椭圆暗角（`255·(1 − A·n²)`，n 为到屏幕中心的归一化偏移）× 扫描线系数（奇数行 ×230/255），实现环境暗角压暗与轻微扫描线质感。
+    * `glow = FX_GLOW_MAX · (0.5 + 0.5·sin(2π·GS_time/FX_BREATH_PERIOD)) · min(1, Σ 活跃声波强度)`，仅加到 B/G 通道：声波活跃时的全屏微弱青色呼吸辉光。
+  * 可调常量位于本文件 `.data`：`FX_VIGNETTE_A`（暗角强度，0 关闭）、`FX_SCAN_ODD`（奇数行系数）、`FX_GLOW_MAX`（辉光峰值，0 关闭）、`FX_BREATH_PERIOD`（呼吸周期秒数）。
+  * 配套验证/基准工具：`tools/debug/test_simd_equiv.py`（进程内逐位等价测试，含独立参考实现与越界哨兵）、`tools/bench/fx_bench.asm`（链接同一份 `simd_fx.obj` 的隔离微基准，自带等价自检）、`tools/debug/bench_simd.py`（整帧 OFF/SSE2/SCALAR 对比）、`tools/debug/shot_fx.py`（报告截图）。
 
 ### `src/hud.asm`（UI 与小地图）
 
